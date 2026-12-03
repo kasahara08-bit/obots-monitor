@@ -19,10 +19,10 @@ TARGET_SEATS = [
 ]
 
 # 枠内にこれらが含まれていたら「売り切れ」とみなして除外するワード
-SOLD_OUT_KEYWORDS = ["予定枚数終了", "販売終了", "SOLD OUT", "完売", "受付終了"]
+SOLD_OUT_KEYWORDS = ["予定枚数終了", "販売終了", "SOLD OUT", "完売", "受付終了", "空席なし"]
 
 # 枠内にこれらが出ていたら「買える・リセールあり」と判定するワード
-AVAILABLE_KEYWORDS = ["リセール", "購入", "販売中", "空席", "残りわずか", "選択", "〇", "○", "△"]
+AVAILABLE_KEYWORDS = ["リセール", "購入", "販売中", "空席あり", "残りわずか", "選択", "〇", "○", "△"]
 
 def normalize_text(text: str) -> str:
     return text.replace(" ", " ").strip()
@@ -41,8 +41,31 @@ def send_line_notification(message: str):
     res.raise_for_status()
     print("✅ LINEに通知を送りました！")
 
+def close_cookie_popup(page):
+    """画面を覆うCookie同意ダイアログがあれば自動で閉じる"""
+    try:
+        dialog = page.locator("[data-scope='dialog'][data-state='open'], [role='dialog']")
+        if dialog.count() > 0:
+            # ダイアログ内の同意・許可・閉じる系のボタンを探してクリック
+            for btn_word in ["すべて許可", "すべて同意", "同意する", "同意して閉じる", "OK", "閉じる"]:
+                btn = dialog.locator(f"button:has-text('{btn_word}')").first
+                if btn.count() > 0 and btn.is_visible():
+                    btn.click()
+                    print(f"🍪 Cookieポップアップを閉じました（{btn_word}）")
+                    time.sleep(2)
+                    return
+            # 特定の文字が見つからない場合はダイアログ内の最後のボタンをクリック
+            last_btn = dialog.locator("button").last
+            if last_btn.count() > 0 and last_btn.is_visible():
+                last_btn.click()
+                print("🍪 Cookieポップアップのボタンをクリックして閉じました")
+                time.sleep(2)
+    except Exception:
+        pass
+
 def click_button_by_text(page, text: str, timeout: int = 8000) -> bool:
     """指定した文字を含むボタンやリンクを探してクリックする"""
+    close_cookie_popup(page)
     try:
         target = page.locator(f"button:has-text('{text}'), a:has-text('{text}'), [role='button']:has-text('{text}')").first
         target.wait_for(state="visible", timeout=timeout)
@@ -50,7 +73,6 @@ def click_button_by_text(page, text: str, timeout: int = 8000) -> bool:
         time.sleep(3)
         return True
     except Exception:
-        # 見つからない場合はテキスト要素全体から探す
         try:
             target = page.get_by_text(text).first
             target.wait_for(state="visible", timeout=3000)
@@ -101,7 +123,8 @@ def main():
 
         print(f"一覧ページを開きます: {BASE_URL}")
         page.goto(BASE_URL, wait_until="domcontentloaded", timeout=30000)
-        time.sleep(5)
+        time.sleep(4)
+        close_cookie_popup(page)
 
         # 「確認する」ボタンの総数を取得
         confirm_buttons = page.locator("button:has-text('確認する'), a:has-text('確認する')")
@@ -111,12 +134,11 @@ def main():
         for i in range(total_matches):
             try:
                 print(f"\n--- {i + 1} / {total_matches} 試合目をチェック中 ---")
-                # 毎回一覧ページからスタートして順番にクリックする
                 page.goto(BASE_URL, wait_until="domcontentloaded", timeout=30000)
-                time.sleep(4)
+                time.sleep(3)
+                close_cookie_popup(page)
 
                 btn = page.locator("button:has-text('確認する'), a:has-text('確認する')").nth(i)
-                # ボタン周辺の試合タイトル情報を取得（通知用）
                 match_info = f"第{i + 1}試合"
                 try:
                     parent_text = btn.locator("xpath=ancestor::*[self::li or self::tr or self::div][2]").inner_text(timeout=1000)
@@ -141,7 +163,7 @@ def main():
                 step_success = True
                 for step_text in steps:
                     if not click_button_by_text(page, step_text):
-                        print(f"   ⏭️ 「{step_text}」が見つからないためこの試合をスキップします（販売前・完売・ログイン要求など）")
+                        print(f"   ⏭️ 「{step_text}」が見つからないためこの試合をスキップします")
                         step_success = False
                         break
 
