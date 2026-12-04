@@ -1,5 +1,6 @@
 import os
 import time
+import unicodedata
 import requests
 from playwright.sync_api import sync_playwright
 
@@ -19,7 +20,8 @@ TARGET_SEATS = [
 SOLD_OUT_WORDS = ["売切れ", "売り切れ", "空席なし", "予定枚数終了", "販売終了", "SOLD OUT", "完売", "受付終了"]
 
 def normalize_text(text: str) -> str:
-    return text.replace(" ", " ").strip()
+    # 全角英数字・全角スペースなどをすべて標準の半角に統一する
+    return unicodedata.normalize("NFKC", text).strip()
 
 def send_line_notification(message: str):
     url = "https://api.line.me/v2/bot/message/push"
@@ -72,7 +74,6 @@ def click_button_by_text(page, text: str, timeout: int = 8000) -> bool:
             return False
 
 def check_target_seats_from_lines(page) -> list:
-    # 成功したデバッグ版と全く同じ高さ・スクロール方法で全席種を読み込む
     for _ in range(8):
         page.mouse.wheel(0, 800)
         time.sleep(0.5)
@@ -86,7 +87,7 @@ def check_target_seats_from_lines(page) -> list:
         clean_no_space = clean_line.replace(" ", "")
 
         for seat in TARGET_SEATS:
-            if seat == clean_line or seat.replace(" ", "") == clean_no_space:
+            if seat in clean_line or seat.replace(" ", "") in clean_no_space:
                 next_1 = body_lines[idx + 1] if idx + 1 < len(body_lines) else ""
                 next_2 = body_lines[idx + 2] if idx + 2 < len(body_lines) else ""
 
@@ -95,7 +96,7 @@ def check_target_seats_from_lines(page) -> list:
                 if any(ng in next_1 for ng in SOLD_OUT_WORDS):
                     continue
 
-                check_pair = f"{next_1} {next_2}"
+                check_pair = normalize_text(f"{next_1} {next_2}")
                 if any(ok in check_pair for ok in ["円/枚", "円/グループ", "残りわずか", "空席あり", "リセール"]):
                     info = f"{seat}（{next_1} {next_2}）"
                     if info not in detected:
