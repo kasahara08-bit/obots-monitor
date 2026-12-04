@@ -77,9 +77,10 @@ def click_button_by_text(page, text: str, timeout: int = 8000) -> bool:
 
 def check_target_seats_from_lines(page) -> list:
     """画面全体のテキスト行を上から順番に読み取り、対象席種の「すぐ次の行」だけで判定する"""
-    for _ in range(6):
-        page.mouse.wheel(0, 800)
-        time.sleep(0.5)
+    # 念のため一番下まで大きくスクロール
+    for _ in range(10):
+        page.mouse.wheel(0, 1000)
+        time.sleep(0.4)
 
     body_lines = [line.strip() for line in page.inner_text("body").splitlines() if line.strip()]
     detected = []
@@ -90,9 +91,11 @@ def check_target_seats_from_lines(page) -> list:
 
         for seat in TARGET_SEATS:
             if seat == clean_line or seat.replace(" ", "") == clean_no_space:
-                # すぐ次の行（idx + 1）と、その次の行（idx + 2）だけを確認する
                 next_1 = body_lines[idx + 1] if idx + 1 < len(body_lines) else ""
                 next_2 = body_lines[idx + 2] if idx + 2 < len(body_lines) else ""
+
+                # ログに各対象席の現在の状態をそのまま出力（動作確認用）
+                print(f"      ・確認: {seat} → [{next_1} / {next_2}]")
 
                 # すぐ次の行が「売切れ」なら除外
                 if any(ng in next_1 for ng in SOLD_OUT_WORDS):
@@ -113,9 +116,10 @@ def main():
             headless=True,
             args=["--no-sandbox", "--disable-dev-shm-usage"]
         )
+        # 縦幅を5000pxにして、リストの下の方にある席種も最初からすべて読み込ませる
         context = browser.new_context(
             locale="ja-JP",
-            viewport={"width": 1280, "height": 800},
+            viewport={"width": 1280, "height": 5000},
             user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
         )
         page = context.new_page()
@@ -167,7 +171,7 @@ def main():
                 if not step_success:
                     continue
 
-                time.sleep(3)
+                time.sleep(4)
                 hit_seats = check_target_seats_from_lines(page)
 
                 if hit_seats:
