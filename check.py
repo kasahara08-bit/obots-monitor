@@ -10,7 +10,6 @@ LINE_USER_ID = os.environ["LINE_USER_ID"]
 
 BASE_URL = "https://ticket.bleague.jp/clubs/ir/events"
 
-# 監視対象席種とLINE通知時の表示ラベルの対応表
 SEAT_LABELS = {
     "コートエンド席3 1列": "コートエンド席3 1列 ホーム側エンド※ベンチ側",
     "コートエンド席4 1列": "コートエンド席4 1列 ホーム側エンド※サイド側",
@@ -19,7 +18,10 @@ SEAT_LABELS = {
     "コートエンド席7 1列": "コートエンド席7 1列 アウェイ側エンド※ベンチ側",
 }
 
-SOLD_OUT_WORDS = ["売切れ", "売り切れ", "空席なし", "予定枚数終了", "販売終了", "SOLD OUT", "完売", "受付終了"]
+SOLD_OUT_WORDS = [
+    "売切れ", "売り切れ", "空席なし", "予定枚数終了",
+    "販売終了", "SOLD OUT", "完売", "受付終了"
+]
 
 
 def normalize_text(text: str) -> str:
@@ -47,7 +49,8 @@ def close_cookie_popup(page):
         if dialog.count() > 0:
             dialog_text = dialog.first.inner_text(timeout=1000)
             if "Cookie" in dialog_text or "クッキー" in dialog_text:
-                for btn_word in ["すべて許可", "すべて同意", "同意する", "同意して閉じる", "OK"]:
+                words = ["すべて許可", "すべて同意", "同意する", "同意して閉じる", "OK"]
+                for btn_word in words:
                     btn = dialog.locator(f"button:has-text('{btn_word}')").first
                     if btn.count() > 0 and btn.is_visible():
                         btn.click()
@@ -85,17 +88,19 @@ def extract_match_details(text: str, match_index: int) -> str:
             for j in range(1, 3):
                 if i + j < len(lines):
                     cand = lines[i + j]
-                    if cand not in ["確認する", "空席あり", "売切れ", "AWAY"] and "確認する" not in cand:
-                        home_team = cand
-                        break
+                    if cand not in ["確認する", "空席あり", "売切れ", "AWAY"]:
+                        if "確認する" not in cand:
+                            home_team = cand
+                            break
 
         if not away_team and line.upper() == "AWAY":
             for j in range(1, 3):
                 if i + j < len(lines):
                     cand = lines[i + j]
-                    if cand not in ["確認する", "空席あり", "売切れ"] and "確認する" not in cand:
-                        away_team = cand
-                        break
+                    if cand not in ["確認する", "空席あり", "売切れ"]:
+                        if "確認する" not in cand:
+                            away_team = cand
+                            break
 
     full_date = f"{date_str}{day_str}"
     if time_str:
@@ -118,7 +123,12 @@ def extract_match_details(text: str, match_index: int) -> str:
 def click_button_by_text(page, text: str, timeout: int = 8000) -> bool:
     close_cookie_popup(page)
     try:
-        target = page.locator(f"button:has-text('{text}'), a:has-text('{text}'), [role='button']:has-text('{text}')").first
+        selector = (
+            f"button:has-text('{text}'), "
+            f"a:has-text('{text}'), "
+            f"[role='button']:has-text('{text}')"
+        )
+        target = page.locator(selector).first
         target.wait_for(state="visible", timeout=timeout)
         target.click()
         print(f"   👉 「{text}」をクリックしました")
@@ -160,7 +170,8 @@ def check_target_seats_from_lines(page) -> list:
                     continue
 
                 check_pair = normalize_text(f"{next_1} {next_2}")
-                if any(ok in check_pair for ok in ["円/枚", "円/グループ", "残りわずか", "空席あり", "リセール"]):
+                ok_words = ["円/枚", "円/グループ", "残りわずか", "空席あり", "リセール"]
+                if any(ok in check_pair for ok in ok_words):
                     info = f"{display_label}（{next_1} {next_2}）"
                     if info not in detected:
                         detected.append(info)
@@ -174,10 +185,15 @@ def main():
             headless=True,
             args=["--no-sandbox", "--disable-dev-shm-usage"]
         )
+        ua = (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/124.0.0.0 Safari/537.36"
+        )
         context = browser.new_context(
             locale="ja-JP",
             viewport={"width": 1280, "height": 800},
-            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+            user_agent=ua
         )
         page = context.new_page()
 
@@ -198,7 +214,8 @@ def main():
                 close_cookie_popup(page)
 
                 btn = page.locator("button:has-text('確認する'), a:has-text('確認する')").nth(i)
-                card_text = btn.locator("xpath=ancestor::*[self::li or self::tr or self::div][3]").inner_text(timeout=1000)
+                xpath_str = "xpath=ancestor::*[self::li or self::tr or self::div][3]"
+                card_text = btn.locator(xpath_str).inner_text(timeout=1000)
                 match_info = extract_match_details(card_text, i)
 
                 print(f"対象試合: {match_info}")
@@ -229,7 +246,29 @@ def main():
                     seat_list_str = "\n・".join(hit_seats)
                     current_url = page.url
                     print(f"🎉 指定席を検知しました！: {hit_seats}")
-                    msg = (
-                        f"🏀【茨城ロボッツ】指定席の空き・リセールを検知しました！\n\n"
-                        f"【試合情報】\n{match_info}\n\n"
-                        f"【対象席種】
+                    msg_lines = [
+                        "🏀【茨城ロボッツ】指定席の空き・リセールを検知しました！",
+                        "",
+                        "【試合情報】",
+                        match_info,
+                        "",
+                        "【対象席種】",
+                        f"・{seat_list_str}",
+                        "",
+                        "【購入画面】",
+                        current_url,
+                    ]
+                    send_line_notification("\n".join(msg_lines))
+                else:
+                    print("   ✅ 席種一覧まで到達・指定席はすべて「売切れ」（変化なし）")
+
+            except Exception as e:
+                print(f"⚠️ {i + 1}試合目のチェック中にエラー: {e}")
+
+            time.sleep(2)
+
+        browser.close()
+
+
+if __name__ == "__main__":
+    main()
