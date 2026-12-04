@@ -28,6 +28,9 @@ ACTIVE_PREFIXES = ("1️⃣", "2️⃣", "3️⃣")
 # 生存確認（ヘルスチェック）を送る日本時間の「時」（10 = 毎朝10時以降の初回巡回時に1日1回送信）
 HEARTBEAT_HOUR = 10
 
+# 新規空席検知時に Discord で付ける個人メンション
+DISCORD_MENTION = "<@1578335067342770259>"
+
 SOLD_OUT_WORDS = [
     "売切れ", "売り切れ", "空席なし", "予定枚数終了",
     "販売終了", "SOLD OUT", "完売", "受付終了"
@@ -72,16 +75,17 @@ def send_line(message: str):
             print(f"⚠️ LINE通知エラー: {e}")
 
 
-def send_discord(message: str):
+def send_discord(message: str, mention: bool = False):
     if DISCORD_WEBHOOK_URL:
         try:
+            content = f"{DISCORD_MENTION}\n{message}" if mention and DISCORD_MENTION else message
             res = requests.post(
                 DISCORD_WEBHOOK_URL,
-                json={"content": message},
+                json={"content": content},
                 timeout=10
             )
             res.raise_for_status()
-            print("✅ Discordに通知を送りました！")
+            print(f"✅ Discordに通知を送りました！（メンション: {'あり' if mention else 'なし'}）")
         except Exception as e:
             print(f"⚠️ Discord通知エラー: {e}")
 
@@ -326,7 +330,7 @@ def main():
                         for lbl in already_opened:
                             seat_lines.append(f"・{current_hits[lbl]}")
                     else:
-                        title = "🏀【茨城ロボッツ】指定席の空き・リセールを検知しました！"
+                        title = "🏀【茨城ロボッツ】指定席の空き・リセール継続中"
                         seat_lines = [f"・{current_hits[lbl]}" for lbl in already_opened]
 
                     msg_lines = [
@@ -344,14 +348,14 @@ def main():
                     ]
                     message = "\n".join(msg_lines)
 
-                    # Discord は空席がある限り毎回通知
-                    send_discord(message)
+                    # 新規ありの場合のみ Discord に個人メンションを付け、継続中はメンションなしで送信
+                    send_discord(message, mention=bool(newly_opened))
 
                     # LINE は新規が出たときだけ通知
                     if newly_opened:
                         send_line(message)
                     else:
-                        print("   ℹ️ LINEは新規なしのため通知スキップ（Discordのみ送信）")
+                        print("   ℹ️ LINEは新規なしのため通知スキップ（Discordのみメンションなし送信）")
                 else:
                     print("   ✅ 席種一覧まで到達・指定席はすべて「売切れ」（変化なし）")
 
@@ -364,7 +368,7 @@ def main():
 
         browser.close()
 
-    # --- 1日1回の生存確認（ヘルスチェック） ---
+    # --- 1日1回の生存確認（ヘルスチェック：メンションなし） ---
     now_jst = datetime.now(jst)
     today_str = now_jst.strftime("%Y-%m-%d")
     last_heartbeat = prev_state.get("_last_heartbeat_date", "")
@@ -379,7 +383,7 @@ def main():
             f"【監視中の試合一覧】\n"
             f"{matches_text}"
         )
-        send_discord(heartbeat_msg)
+        send_discord(heartbeat_msg, mention=False)
         send_line(heartbeat_msg)
         new_state["_last_heartbeat_date"] = today_str
         print(f"💚 本日（{today_str}）の生存確認通知を送信しました")
