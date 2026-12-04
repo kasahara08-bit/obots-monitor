@@ -1,7 +1,9 @@
-name: Ibaraki Robots Ticket Monitor
+name: Bリーグチケット空席監視
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '*/5 * * * *'
 
 permissions:
   contents: write
@@ -9,29 +11,37 @@ permissions:
 jobs:
   check-tickets:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+
     steps:
       - name: リポジトリのコードを取得
         uses: actions/checkout@v4
 
-      - name: Pythonのセットアップ
+      - name: Python のセットアップ
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      - name: Playwrightとブラウザのインストール
+      - name: 必要なライブラリとブラウザをインストール
         run: |
-          pip install playwright requests
+          pip install requests playwright
           playwright install chromium
+          playwright install-deps chromium
 
-      - name: チケット監視スクリプトを実行
+      - name: チケット空き状況をチェック
         env:
           LINE_TOKEN: ${{ secrets.LINE_TOKEN }}
           LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
         run: python check.py
 
-      - name: 状態ファイル（JSON）をリポジトリに保存
+      - name: 検知履歴（state.json）を保存
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
-          git add *.json
-          git diff --staged --quiet || (git commit -m "Update state" && git push)
+          git add state.json
+          if ! git diff --staged --quiet; then
+            git commit -m "Update state.json"
+            git pull --rebase
+            git push
+          fi
