@@ -20,8 +20,10 @@ TARGET_SEATS = [
 
 SOLD_OUT_WORDS = ["売切れ", "売り切れ", "空席なし", "予定枚数終了", "販売終了", "SOLD OUT", "完売", "受付終了"]
 
+
 def normalize_text(text: str) -> str:
     return unicodedata.normalize("NFKC", text).strip()
+
 
 def send_line_notification(message: str):
     url = "https://api.line.me/v2/bot/message/push"
@@ -36,6 +38,7 @@ def send_line_notification(message: str):
     res = requests.post(url, headers=headers, json=data, timeout=10)
     res.raise_for_status()
     print("✅ LINEに通知を送りました！")
+
 
 def close_cookie_popup(page):
     try:
@@ -53,8 +56,8 @@ def close_cookie_popup(page):
     except Exception:
         pass
 
+
 def extract_match_details(text: str, match_index: int) -> str:
-    """画像のレイアウト（12/12 | 土 / 15:05 / AWAY の下のチーム名）から正確に抽出する"""
     lines = [normalize_text(line) for line in text.splitlines() if normalize_text(line)]
 
     date_str = ""
@@ -63,12 +66,11 @@ def extract_match_details(text: str, match_index: int) -> str:
     away_team = ""
 
     for i, line in enumerate(lines):
-        # 1. 日付（例: 12/12）とその周辺にある曜日（土/日など）と時間（15:05）を取得
         if not date_str and re.search(r"^\d{1,2}/\d{1,2}", line):
             date_match = re.search(r"(\d{1,2}/\d{1,2})", line)
-            date_str = date_match.group(1)
+            if date_match:
+                date_str = date_match.group(1)
 
-            # 同じ行、または後ろ2行以内から曜日（月〜日）と時間（15:05）を探す
             nearby = " ".join(lines[i : min(len(lines), i + 3)])
             day_match = re.search(r"[月火水木金土日]", nearby)
             if day_match:
@@ -77,7 +79,6 @@ def extract_match_details(text: str, match_index: int) -> str:
             if time_match:
                 time_str = time_match.group(0)
 
-        # 2. 「AWAY」という文字を見つけたら、そのすぐ次の行（または1つ飛ばし）のチーム名を取得
         if not away_team and line.upper() == "AWAY":
             for j in range(1, 3):
                 if i + j < len(lines):
@@ -86,7 +87,6 @@ def extract_match_details(text: str, match_index: int) -> str:
                         away_team = cand
                         break
 
-    # 日付部分を組み立て（例: 12/12(土) 15:05）
     full_date = f"{date_str}{day_str}"
     if time_str:
         full_date = f"{full_date} {time_str}".strip()
@@ -100,6 +100,7 @@ def extract_match_details(text: str, match_index: int) -> str:
     if parts:
         return " ｜ ".join(parts) + f"（一覧{match_index + 1}番目）"
     return f"一覧{match_index + 1}番目の試合"
+
 
 def click_button_by_text(page, text: str, timeout: int = 8000) -> bool:
     close_cookie_popup(page)
@@ -120,6 +121,7 @@ def click_button_by_text(page, text: str, timeout: int = 8000) -> bool:
             return True
         except Exception:
             return False
+
 
 def check_target_seats_from_lines(page) -> list:
     for _ in range(8):
@@ -152,6 +154,7 @@ def check_target_seats_from_lines(page) -> list:
 
     return detected
 
+
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch(
@@ -172,23 +175,4 @@ def main():
 
         confirm_buttons = page.locator("button:has-text('確認する'), a:has-text('確認する')")
         total_matches = confirm_buttons.count()
-        print(f"見つかった試合数（確認するボタン）: {total_matches} 件")
-
-        for i in range(total_matches):
-            try:
-                print(f"\n--- {i + 1} / {total_matches} 試合目をチェック中 ---")
-                page.goto(BASE_URL, wait_until="domcontentloaded", timeout=30000)
-                time.sleep(3)
-                close_cookie_popup(page)
-
-                btn = page.locator("button:has-text('確認する'), a:has-text('確認する')").nth(i)
-                
-                match_info = f"一覧{i + 1}番目の試合"
-                try:
-                    # 一覧カード全体から日付・曜日・AWAYチーム名を取得
-                    card_text = btn.locator("xpath=ancestor::*[self::li or self::tr or self::div][3]").inner_text(timeout=1000)
-                    match_info = extract_match_details(card_text, i)
-                except Exception:
-                    pass
-
-                print(f"対象試合: {match_info}")
+        print(f"見つ
