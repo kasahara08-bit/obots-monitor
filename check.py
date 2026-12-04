@@ -79,6 +79,7 @@ def close_cookie_popup(page):
 
 
 def extract_match_details(text: str, match_index: int) -> str:
+    """試合専用ページ内のテキストから、その試合だけの日付・曜日・時間・対戦チームを抽出する"""
     lines = [normalize_text(line) for line in text.splitlines() if normalize_text(line)]
 
     date_str = ""
@@ -88,12 +89,13 @@ def extract_match_details(text: str, match_index: int) -> str:
     away_team = ""
 
     for i, line in enumerate(lines):
-        if not date_str and re.search(r"^\d{1,2}/\d{1,2}", line):
-            date_match = re.search(r"(\d{1,2}/\d{1,2})", line)
+        # 1. 日付（例: 12/19 または 12月19日）とその直後の曜日・時間を取得
+        if not date_str and re.search(r"^(\d{1,2}/\d{1,2}|\d{1,2}月\d{1,2}日)", line):
+            date_match = re.search(r"(\d{1,2}/\d{1,2}|\d{1,2}月\d{1,2}日)", line)
             if date_match:
                 date_str = date_match.group(1)
 
-            nearby = " ".join(lines[i : min(len(lines), i + 3)])
+            nearby = " ".join(lines[i : min(len(lines), i + 4)])
             day_match = re.search(r"[月火水木金土日]", nearby)
             if day_match:
                 day_str = f"({day_match.group(0)})"
@@ -101,23 +103,32 @@ def extract_match_details(text: str, match_index: int) -> str:
             if time_match:
                 time_str = time_match.group(0)
 
+        # 2. HOMEチーム名を取得
         if not home_team and line.upper() == "HOME":
             for j in range(1, 3):
                 if i + j < len(lines):
                     cand = lines[i + j]
-                    if cand not in ["確認する", "空席あり", "売切れ", "AWAY"]:
-                        if "確認する" not in cand:
-                            home_team = cand
-                            break
+                    if cand not in ["確認する", "空席あり", "売切れ", "AWAY", "チケットをさがす"]:
+                        home_team = cand
+                        break
 
+        # 3. AWAYチーム名を取得
         if not away_team and line.upper() == "AWAY":
             for j in range(1, 3):
                 if i + j < len(lines):
                     cand = lines[i + j]
-                    if cand not in ["確認する", "空席あり", "売切れ"]:
-                        if "確認する" not in cand:
-                            away_team = cand
-                            break
+                    if cand not in ["確認する", "空席あり", "売切れ", "チケットをさがす"]:
+                        away_team = cand
+                        break
+
+        # 4. 「〇〇 vs △△」や「vs △△」形式が1行で書かれている場合のバックアップ
+        if not away_team and ("vs" in line.lower()):
+            vs_match = re.search(r"(?:(.+?)\s*)?vs\s*(.+)", line, re.IGNORECASE)
+            if vs_match:
+                if vs_match.group(1) and not home_team:
+                    home_team = vs_match.group(1).strip()
+                if vs_match.group(2):
+                    away_team = vs_match.group(2).strip()
 
     full_date = f"{date_str}{day_str}"
     if time_str:
@@ -235,13 +246,13 @@ def main():
                 close_cookie_popup(page)
 
                 btn = page.locator("button:has-text('確認する'), a:has-text('確認する')").nth(i)
-                xpath_str = "xpath=ancestor::*[self::li or self::tr or self::div][3]"
-                card_text = btn.locator(xpath_str).inner_text(timeout=1000)
-                match_info = extract_match_details(card_text, i)
-
-                print(f"対象試合: {match_info}")
                 btn.click()
                 time.sleep(4)
+
+                # ボタンをクリックした後の「その試合だけのページ」から試合情報を取得する
+                detail_body = page.inner_text("body")
+                match_info = extract_match_details(detail_body, i)
+                print(f"対象試合: {match_info}")
 
                 steps = [
                     "チケットをさがす",
@@ -266,7 +277,6 @@ def main():
                 current_labels = set(current_hits.keys())
                 new_state[match_key] = sorted(list(current_labels))
 
-                # 空席がある場合は毎回通知する（前回なかった席種には 🆕 を付けて強調）
                 if current_labels:
                     current_url = page.url
                     newly_opened = sorted(list(current_labels - prev_labels))
