@@ -235,6 +235,7 @@ def main():
     new_state = {}
     jst = timezone(timedelta(hours=9))
     checked_matches_count = 0
+    monitored_matches = []
 
     with sync_playwright() as p:
         browser = p.chromium.launch(
@@ -296,6 +297,7 @@ def main():
 
                 if not step_success:
                     new_state[match_key] = list(prev_labels)
+                    monitored_matches.append(f"・{match_info}（⏭️ 販売前またはスキップ）")
                     continue
 
                 time.sleep(3)
@@ -303,6 +305,9 @@ def main():
                 current_hits = check_target_seats_from_lines(page)
                 current_labels = set(current_hits.keys())
                 new_state[match_key] = sorted(list(current_labels))
+
+                status_summary = f"空席あり: {', '.join(sorted(list(current_labels)))}" if current_labels else "売切れ"
+                monitored_matches.append(f"・{match_info}（{status_summary}）")
 
                 newly_opened = sorted(list(current_labels - prev_labels))
                 already_opened = sorted(list(current_labels & prev_labels))
@@ -353,6 +358,7 @@ def main():
             except Exception as e:
                 print(f"⚠️ {i + 1}試合目のチェック中にエラー: {e}")
                 new_state[match_key] = list(prev_labels)
+                monitored_matches.append(f"・一覧{i + 1}番目の試合（⚠️ エラー）")
 
             time.sleep(2)
 
@@ -364,11 +370,14 @@ def main():
     last_heartbeat = prev_state.get("_last_heartbeat_date", "")
 
     if now_jst.hour >= HEARTBEAT_HOUR and last_heartbeat != today_str:
+        matches_text = "\n".join(monitored_matches) if monitored_matches else "・取得なし"
         heartbeat_msg = (
             f"💚【茨城ロボッツ監視・生存確認】正常に稼働中です\n"
             f"⏰ 確認時刻: {now_jst.strftime('%Y/%m/%d %H:%M:%S')}\n"
-            f"📋 チェック完了試合数: {checked_matches_count} / {total_matches} 件\n"
-            f"🎯 監視対象: 1️⃣〜3️⃣（5分おきに監視中）"
+            f"📋 チェック完了: {checked_matches_count} / {total_matches} 件\n"
+            f"🎯 監視対象: 1️⃣〜3️⃣（5分おきに監視中）\n\n"
+            f"【監視中の試合一覧】\n"
+            f"{matches_text}"
         )
         send_discord(heartbeat_msg)
         send_line(heartbeat_msg)
