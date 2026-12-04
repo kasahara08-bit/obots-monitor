@@ -18,11 +18,8 @@ TARGET_SEATS = [
     "コートエンド席7 1列",
 ]
 
-# 席種名の直後にこれらが出ていたら「売り切れ」と判定するワード
+# 席種名の「すぐ次の行」がこれらだったら売り切れ
 SOLD_OUT_WORDS = ["売切れ", "売り切れ", "空席なし", "予定枚数終了", "販売終了", "SOLD OUT", "完売", "受付終了"]
-
-# 席種名の直後にこれらが出ていたら「購入可能（価格表示または残りわずか）」と判定するワード
-AVAILABLE_WORDS = ["円/枚", "円/グループ", "残りわずか", "空席あり", "リセール"]
 
 def normalize_text(text: str) -> str:
     return text.replace(" ", " ").strip()
@@ -79,8 +76,7 @@ def click_button_by_text(page, text: str, timeout: int = 8000) -> bool:
             return False
 
 def check_target_seats_from_lines(page) -> list:
-    """画面全体のテキスト行を上から順番に読み取り、対象席種の直後の状態（売切れ or 価格/残りわずか）を正確に判定する"""
-    # 一番下までスクロールして全席種を読み込ませる
+    """画面全体のテキスト行を上から順番に読み取り、対象席種の「すぐ次の行」だけで判定する"""
     for _ in range(6):
         page.mouse.wheel(0, 800)
         time.sleep(0.5)
@@ -93,15 +89,19 @@ def check_target_seats_from_lines(page) -> list:
         clean_no_space = clean_line.replace(" ", "")
 
         for seat in TARGET_SEATS:
-            if seat in clean_line or seat.replace(" ", "") == clean_no_space:
-                # 席種名の行から直後3行（価格や「売切れ」が並ぶ部分）だけを見る
-                following_text = " ".join(body_lines[idx : min(len(body_lines), idx + 4)])
+            if seat == clean_line or seat.replace(" ", "") == clean_no_space:
+                # すぐ次の行（idx + 1）と、その次の行（idx + 2）だけを確認する
+                next_1 = body_lines[idx + 1] if idx + 1 < len(body_lines) else ""
+                next_2 = body_lines[idx + 2] if idx + 2 < len(body_lines) else ""
 
-                is_sold_out = any(ng in following_text for ng in SOLD_OUT_WORDS)
-                has_available = any(ok in following_text for ok in AVAILABLE_WORDS)
+                # すぐ次の行が「売切れ」なら除外
+                if any(ng in next_1 for ng in SOLD_OUT_WORDS):
+                    continue
 
-                if has_available and not is_sold_out:
-                    info = f"{seat}（{' / '.join(body_lines[idx + 1 : min(len(body_lines), idx + 4)])}）"
+                # すぐ次の行または2行目に「円/枚」「円/グループ」「残りわずか」「空席あり」があれば購入可能！
+                check_pair = f"{next_1} {next_2}"
+                if any(ok in check_pair for ok in ["円/枚", "円/グループ", "残りわずか", "空席あり", "リセール"]):
+                    info = f"{seat}（{next_1} {next_2}）"
                     if info not in detected:
                         detected.append(info)
 
