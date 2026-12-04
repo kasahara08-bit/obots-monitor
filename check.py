@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import time
@@ -9,19 +10,35 @@ LINE_CHANNEL_ACCESS_TOKEN = os.environ["LINE_TOKEN"]
 LINE_USER_ID = os.environ["LINE_USER_ID"]
 
 BASE_URL = "https://ticket.bleague.jp/clubs/ir/events"
+STATE_FILE = "state.json"
 
 SEAT_LABELS = {
-    "コートエンド席3 1列": "HOME側エンド※ベンチ側 1列",
-    "コートエンド席4 1列": "HOME側エンド※サイド側 1列",
-    "コートサイド席5 1列": "コートサイド 1列",
-    "コートエンド席6 1列": "AWEY側エンド※サイド側 1列",
-    "コートエンド席7 1列": "AWEY側エンド※ベンチ側 1列",
+    "コートエンド席3 1列": "1️⃣ HOME側エンド※ベンチ側 1列",
+    "コートエンド席4 1列": "2️⃣ HOME側エンド※サイド側 1列",
+    "コートサイド席5 1列": "3️⃣ コートサイド 1列",
+    "コートエンド席6 1列": "4️⃣ AWEY側エンド※サイド側 1列",
+    "コートエンド席7 1列": "5️⃣ AWEY側エンド※ベンチ側 1列",
 }
 
 SOLD_OUT_WORDS = [
     "売切れ", "売り切れ", "空席なし", "予定枚数終了",
     "販売終了", "SOLD OUT", "完売", "受付終了"
 ]
+
+
+def load_state() -> dict:
+    if os.path.exists(STATE_FILE):
+        try:
+            with open(STATE_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return {}
+    return {}
+
+
+def save_state(state: dict):
+    with open(STATE_FILE, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=2)
 
 
 def normalize_text(text: str) -> str:
@@ -146,14 +163,14 @@ def click_button_by_text(page, text: str, timeout: int = 8000) -> bool:
             return False
 
 
-def check_target_seats_from_lines(page) -> list:
+def check_target_seats_from_lines(page) -> dict:
     for _ in range(8):
         page.mouse.wheel(0, 800)
         time.sleep(0.5)
 
     body_lines = [line.strip() for line in page.inner_text("body").splitlines() if line.strip()]
     print(f"   📄 読み込んだ画面行数: {len(body_lines)} 行")
-    detected = []
+    detected = {}
 
     for idx, line in enumerate(body_lines):
         clean_line = normalize_text(line)
@@ -172,14 +189,15 @@ def check_target_seats_from_lines(page) -> list:
                 check_pair = normalize_text(f"{next_1} {next_2}")
                 ok_words = ["円/枚", "円/グループ", "残りわずか", "空席あり", "リセール"]
                 if any(ok in check_pair for ok in ok_words):
-                    info = f"{display_label}（{next_1} {next_2}）"
-                    if info not in detected:
-                        detected.append(info)
+                    detected[display_label] = f"{display_label}（{next_1} {next_2}）"
 
     return detected
 
 
 def main():
+    prev_state = load_state()
+    new_state = {}
+
     with sync_playwright() as p:
         browser = p.chromium.launch(
             headless=True,
@@ -207,6 +225,9 @@ def main():
         print(f"見つかった試合数（確認するボタン）: {total_matches} 件")
 
         for i in range(total_matches):
+            match_key = f"match_{i + 1}"
+            prev_labels = set(prev_state.get(match_key, []))
+
             try:
                 print(f"\n--- {i + 1} / {total_matches} 試合目をチェック中 ---")
                 page.goto(BASE_URL, wait_until="domcontentloaded", timeout=30000)
@@ -237,23 +258,41 @@ def main():
                         break
 
                 if not step_success:
+                    new_state[match_key] = list(prev_labels)
                     continue
 
                 time.sleep(3)
-                hit_seats = check_target_seats_from_lines(page)
+                current_hits = check_target_seats_from_lines(page)
+                current_labels = set(current_hits.keys())
+                new_state[match_key] = sorted(list(current_labels))
 
-                if hit_seats:
-                    seat_list_str = "\n・".join(hit_seats)
+                # 空席がある場合は毎回通知する（前回なかった席種には 🆕 を付けて強調）
+                if current_labels:
                     current_url = page.url
-                    print(f"🎉 指定席を検知しました！: {hit_seats}")
+                    newly_opened = sorted(list(current_labels - prev_labels))
+                    already_opened = sorted(list(current_labels & prev_labels))
+
+                    print(f"🎉 指定席を検知しました！: {sorted(list(current_labels))}")
+
+                    if newly_opened:
+                        title = "🏀【茨城ロボッツ】✨新規空席あり✨ チケット検知！"
+                        seat_lines = []
+                        for lbl in newly_opened:
+                            seat_lines.append(f"🆕【新規】{current_hits[lbl]}")
+                        for lbl in already_opened:
+                            seat_lines.append(f"・{current_hits[lbl]}")
+                    else:
+                        title = "🏀【茨城ロボッツ】指定席の空き・リセールを検知しました！"
+                        seat_lines = [f"・{current_hits[lbl]}" for lbl in already_opened]
+
                     msg_lines = [
-                        "🏀【茨城ロボッツ】指定席の空き・リセールを検知しました！",
+                        title,
                         "",
                         "【試合情報】",
                         match_info,
                         "",
                         "【対象席種】",
-                        f"・{seat_list_str}",
+                        "\n".join(seat_lines),
                         "",
                         "【購入画面】",
                         current_url,
@@ -264,10 +303,13 @@ def main():
 
             except Exception as e:
                 print(f"⚠️ {i + 1}試合目のチェック中にエラー: {e}")
+                new_state[match_key] = list(prev_labels)
 
             time.sleep(2)
 
         browser.close()
+
+    save_state(new_state)
 
 
 if __name__ == "__main__":
