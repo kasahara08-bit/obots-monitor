@@ -175,4 +175,64 @@ def main():
 
         confirm_buttons = page.locator("button:has-text('確認する'), a:has-text('確認する')")
         total_matches = confirm_buttons.count()
-        print(f"見つ
+        print(f"見つかった試合数（確認するボタン）: {total_matches} 件")
+
+        for i in range(total_matches):
+            try:
+                print(f"\n--- {i + 1} / {total_matches} 試合目をチェック中 ---")
+                page.goto(BASE_URL, wait_until="domcontentloaded", timeout=30000)
+                time.sleep(3)
+                close_cookie_popup(page)
+
+                btn = page.locator("button:has-text('確認する'), a:has-text('確認する')").nth(i)
+                card_text = btn.locator("xpath=ancestor::*[self::li or self::tr or self::div][3]").inner_text(timeout=1000)
+                match_info = extract_match_details(card_text, i)
+
+                print(f"対象試合: {match_info}")
+                btn.click()
+                time.sleep(4)
+
+                steps = [
+                    "チケットをさがす",
+                    "チケット購入に進む",
+                    "席種からさがす",
+                    "条件を確定して席種一覧に進む",
+                ]
+
+                step_success = True
+                for step_text in steps:
+                    if not click_button_by_text(page, step_text):
+                        print(f"   ⏭️ 「{step_text}」に進めないためこの試合をスキップします")
+                        step_success = False
+                        break
+
+                if not step_success:
+                    continue
+
+                time.sleep(3)
+                hit_seats = check_target_seats_from_lines(page)
+
+                if hit_seats:
+                    seat_list_str = "\n・".join(hit_seats)
+                    current_url = page.url
+                    print(f"🎉 指定席を検知しました！: {hit_seats}")
+                    msg = (
+                        f"🏀【茨城ロボッツ】指定席の空き・リセールを検知しました！\n\n"
+                        f"【試合情報】\n{match_info}\n\n"
+                        f"【対象席種】\n・{seat_list_str}\n\n"
+                        f"【購入画面】\n{current_url}"
+                    )
+                    send_line_notification(msg)
+                else:
+                    print("   ✅ 席種一覧まで到達・指定席はすべて「売切れ」（変化なし）")
+
+            except Exception as e:
+                print(f"⚠️ {i + 1}試合目のチェック中にエラー: {e}")
+
+            time.sleep(2)
+
+        browser.close()
+
+
+if __name__ == "__main__":
+    main()
