@@ -18,11 +18,11 @@ TARGET_SEATS = [
     "コートエンド席7 1列",
 ]
 
-# 枠内にこれらが含まれていたら「売り切れ」とみなして除外するワード
-SOLD_OUT_KEYWORDS = ["空席なし", "予定枚数終了", "販売終了", "SOLD OUT", "完売", "受付終了"]
+# 席種名の直後にこれらが出ていたら「売り切れ」と判定するワード
+SOLD_OUT_WORDS = ["売切れ", "売り切れ", "空席なし", "予定枚数終了", "販売終了", "SOLD OUT", "完売", "受付終了"]
 
-# 枠内にこれらが出ていたら「買える・リセールあり」と判定するワード
-AVAILABLE_KEYWORDS = ["空席あり", "リセール", "残りわずか", "〇", "○", "△"]
+# 席種名の直後にこれらが出ていたら「購入可能（価格表示または残りわずか）」と判定するワード
+AVAILABLE_WORDS = ["円/枚", "円/グループ", "残りわずか", "空席あり", "リセール"]
 
 def normalize_text(text: str) -> str:
     return text.replace(" ", " ").strip()
@@ -42,7 +42,7 @@ def send_line_notification(message: str):
     print("✅ LINEに通知を送りました！")
 
 def close_cookie_popup(page):
-    """「Cookie」と書かれた同意ダイアログだけを閉じる（購入画面のポップアップは閉じない）"""
+    """「Cookie」と書かれた同意ダイアログだけを閉じる"""
     try:
         dialog = page.locator("[data-scope='dialog'][data-state='open'], [role='dialog']")
         if dialog.count() > 0:
@@ -59,7 +59,6 @@ def close_cookie_popup(page):
         pass
 
 def click_button_by_text(page, text: str, timeout: int = 8000) -> bool:
-    """指定した文字を含むボタンやリンクを探してクリックする"""
     close_cookie_popup(page)
     try:
         target = page.locator(f"button:has-text('{text}'), a:has-text('{text}'), [role='button']:has-text('{text}')").first
@@ -77,36 +76,34 @@ def click_button_by_text(page, text: str, timeout: int = 8000) -> bool:
             time.sleep(3)
             return True
         except Exception:
-            try:
-                visible_btns = [b.strip() for b in page.locator("button:visible, a:visible").all_inner_texts() if b.strip()]
-                print(f"   ⚠️ 「{text}」が見つかりません。現在の画面のボタン候補: {visible_btns[:10]}")
-            except Exception:
-                pass
             return False
 
-def check_target_seats(page) -> list:
-    """席種一覧画面で、指定した5席種の「空席あり」をチェックする"""
+def check_target_seats_from_lines(page) -> list:
+    """画面全体のテキスト行を上から順番に読み取り、対象席種の直後の状態（売切れ or 価格/残りわずか）を正確に判定する"""
+    # 一番下までスクロールして全席種を読み込ませる
+    for _ in range(6):
+        page.mouse.wheel(0, 800)
+        time.sleep(0.5)
+
+    body_lines = [line.strip() for line in page.inner_text("body").splitlines() if line.strip()]
     detected = []
-    blocks = page.locator("li, tr, div[class*='ticket'], div[class*='seat'], div[class*='item'], div[class*='row'], label").all()
 
-    for block in blocks:
-        try:
-            raw_text = block.inner_text(timeout=1000)
-            if not raw_text or len(raw_text) > 300:
-                continue
+    for idx, line in enumerate(body_lines):
+        clean_line = normalize_text(line)
+        clean_no_space = clean_line.replace(" ", "")
 
-            clean_text = normalize_text(raw_text)
+        for seat in TARGET_SEATS:
+            if seat in clean_line or seat.replace(" ", "") == clean_no_space:
+                # 席種名の行から直後3行（価格や「売切れ」が並ぶ部分）だけを見る
+                following_text = " ".join(body_lines[idx : min(len(body_lines), idx + 4)])
 
-            for seat in TARGET_SEATS:
-                if seat in clean_text or seat.replace(" ", "") in clean_text.replace(" ", ""):
-                    is_sold_out = any(ng in clean_text for ng in SOLD_OUT_KEYWORDS)
-                    has_available = any(ok in clean_text for ok in AVAILABLE_KEYWORDS)
+                is_sold_out = any(ng in following_text for ng in SOLD_OUT_WORDS)
+                has_available = any(ok in following_text for ok in AVAILABLE_WORDS)
 
-                    if has_available and not is_sold_out:
-                        if seat not in detected:
-                            detected.append(seat)
-        except Exception:
-            continue
+                if has_available and not is_sold_out:
+                    info = f"{seat}（{' / '.join(body_lines[idx + 1 : min(len(body_lines), idx + 4)])}）"
+                    if info not in detected:
+                        detected.append(info)
 
     return detected
 
@@ -128,7 +125,6 @@ def main():
         time.sleep(4)
         close_cookie_popup(page)
 
-        # 「確認する」ボタンの総数を取得
         confirm_buttons = page.locator("button:has-text('確認する'), a:has-text('確認する')")
         total_matches = confirm_buttons.count()
         print(f"見つかった試合数（確認するボタン）: {total_matches} 件")
@@ -154,7 +150,6 @@ def main():
                 btn.click()
                 time.sleep(4)
 
-                # 順番にボタンをクリックして席種一覧まで進む
                 steps = [
                     "チケットをさがす",
                     "チケット購入に進む",
@@ -172,23 +167,22 @@ def main():
                 if not step_success:
                     continue
 
-                # 席種一覧画面で5席種をチェック
                 time.sleep(3)
-                hit_seats = check_target_seats(page)
+                hit_seats = check_target_seats_from_lines(page)
 
                 if hit_seats:
                     seat_list_str = "\n・".join(hit_seats)
                     current_url = page.url
                     print(f"🎉 指定席を検知しました！: {hit_seats}")
                     msg = (
-                        f"🏀【茨城ロボッツ】指定席の「空席あり」を検知しました！\n\n"
+                        f"🏀【茨城ロボッツ】指定席の空き・リセールを検知しました！\n\n"
                         f"試合：\n{match_info}\n\n"
                         f"対象席種：\n・{seat_list_str}\n\n"
                         f"購入画面：\n{current_url}"
                     )
                     send_line_notification(msg)
                 else:
-                    print("   ✅ 席種一覧まで到達・すべて「空席なし」（変化なし）")
+                    print("   ✅ 席種一覧まで到達・指定席はすべて「売切れ」（変化なし）")
 
             except Exception as e:
                 print(f"⚠️ {i + 1}試合目のチェック中にエラー: {e}")
