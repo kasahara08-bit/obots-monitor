@@ -4,7 +4,6 @@ import re
 import time
 from datetime import datetime, timezone, timedelta
 import unicodedata
-import unicodedata
 import requests
 from playwright.sync_api import sync_playwright
 
@@ -91,7 +90,6 @@ def extract_match_details(text: str, match_index: int) -> str:
     away_team = ""
 
     for i, line in enumerate(lines):
-        # 1. 日付（例: 12/19 または 12月19日）とその直後の曜日・時間を取得
         if not date_str and re.search(r"^(\d{1,2}/\d{1,2}|\d{1,2}月\d{1,2}日)", line):
             date_match = re.search(r"(\d{1,2}/\d{1,2}|\d{1,2}月\d{1,2}日)", line)
             if date_match:
@@ -105,7 +103,6 @@ def extract_match_details(text: str, match_index: int) -> str:
             if time_match:
                 time_str = time_match.group(0)
 
-        # 2. HOMEチーム名を取得
         if not home_team and line.upper() == "HOME":
             for j in range(1, 3):
                 if i + j < len(lines):
@@ -114,7 +111,6 @@ def extract_match_details(text: str, match_index: int) -> str:
                         home_team = cand
                         break
 
-        # 3. AWAYチーム名を取得
         if not away_team and line.upper() == "AWAY":
             for j in range(1, 3):
                 if i + j < len(lines):
@@ -123,7 +119,6 @@ def extract_match_details(text: str, match_index: int) -> str:
                         away_team = cand
                         break
 
-        # 4. 「〇〇 vs △△」や「vs △△」形式が1行で書かれている場合のバックアップ
         if not away_team and ("vs" in line.lower()):
             vs_match = re.search(r"(?:(.+?)\s*)?vs\s*(.+)", line, re.IGNORECASE)
             if vs_match:
@@ -210,6 +205,7 @@ def check_target_seats_from_lines(page) -> dict:
 def main():
     prev_state = load_state()
     new_state = {}
+    jst = timezone(timedelta(hours=9))
 
     with sync_playwright() as p:
         browser = p.chromium.launch(
@@ -251,7 +247,6 @@ def main():
                 btn.click()
                 time.sleep(4)
 
-                # ボタンをクリックした後の「その試合だけのページ」から試合情報を取得する
                 detail_body = page.inner_text("body")
                 match_info = extract_match_details(detail_body, i)
                 print(f"対象試合: {match_info}")
@@ -279,27 +274,21 @@ def main():
                 current_labels = set(current_hits.keys())
                 new_state[match_key] = sorted(list(current_labels))
 
-if current_labels:
-                    current_url = page.url
-                    newly_opened = sorted(list(current_labels - prev_labels))
-                    already_opened = sorted(list(current_labels & prev_labels))
+                newly_opened = sorted(list(current_labels - prev_labels))
+                already_opened = sorted(list(current_labels & prev_labels))
 
-                    # 日本時間（JST）の現在時刻を取得
-                    jst = timezone(timedelta(hours=9))
+                if newly_opened:
+                    current_url = page.url
                     detected_time = datetime.now(jst).strftime("%Y/%m/%d %H:%M:%S")
 
-                    print(f"🎉 指定席を検知しました！: {sorted(list(current_labels))}")
+                    print(f"🎉 新規の指定席を検知しました！: {newly_opened}")
 
-                    if newly_opened:
-                        title = "🏀【茨城ロボッツ】✨新規空席あり✨ チケット検知！"
-                        seat_lines = []
-                        for lbl in newly_opened:
-                            seat_lines.append(f"🆕【新規】{current_hits[lbl]}")
-                        for lbl in already_opened:
-                            seat_lines.append(f"・{current_hits[lbl]}")
-                    else:
-                        title = "🏀【茨城ロボッツ】指定席の空き・リセールを検知しました！"
-                        seat_lines = [f"・{current_hits[lbl]}" for lbl in already_opened]
+                    title = "🏀【茨城ロボッツ】✨新規空席あり✨ チケット検知！"
+                    seat_lines = []
+                    for lbl in newly_opened:
+                        seat_lines.append(f"🆕【新規】{current_hits[lbl]}")
+                    for lbl in already_opened:
+                        seat_lines.append(f"・{current_hits[lbl]}")
 
                     msg_lines = [
                         title,
@@ -315,6 +304,8 @@ if current_labels:
                         current_url,
                     ]
                     send_line_notification("\n".join(msg_lines))
+                elif current_labels:
+                    print(f"   ℹ️ 空席継続中（新規なしのため通知スキップ）: {sorted(list(current_labels))}")
                 else:
                     print("   ✅ 席種一覧まで到達・指定席はすべて「売切れ」（変化なし）")
 
