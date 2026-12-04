@@ -3,13 +3,11 @@ import time
 import requests
 from playwright.sync_api import sync_playwright
 
-# GitHub Secrets（金庫）からLINEの情報を読み込む
 LINE_CHANNEL_ACCESS_TOKEN = os.environ["LINE_TOKEN"]
 LINE_USER_ID = os.environ["LINE_USER_ID"]
 
 BASE_URL = "https://ticket.bleague.jp/clubs/ir/events"
 
-# 狙いたい席種リスト
 TARGET_SEATS = [
     "コートエンド席3 1列",
     "コートエンド席4 1列",
@@ -18,7 +16,6 @@ TARGET_SEATS = [
     "コートエンド席7 1列",
 ]
 
-# 席種名の「すぐ次の行」がこれらだったら売り切れ
 SOLD_OUT_WORDS = ["売切れ", "売り切れ", "空席なし", "予定枚数終了", "販売終了", "SOLD OUT", "完売", "受付終了"]
 
 def normalize_text(text: str) -> str:
@@ -39,7 +36,6 @@ def send_line_notification(message: str):
     print("✅ LINEに通知を送りました！")
 
 def close_cookie_popup(page):
-    """「Cookie」と書かれた同意ダイアログだけを閉じる"""
     try:
         dialog = page.locator("[data-scope='dialog'][data-state='open'], [role='dialog']")
         if dialog.count() > 0:
@@ -76,13 +72,13 @@ def click_button_by_text(page, text: str, timeout: int = 8000) -> bool:
             return False
 
 def check_target_seats_from_lines(page) -> list:
-    """画面全体のテキスト行を上から順番に読み取り、対象席種の「すぐ次の行」だけで判定する"""
-    # 念のため一番下まで大きくスクロール
-    for _ in range(10):
-        page.mouse.wheel(0, 1000)
-        time.sleep(0.4)
+    # 成功したデバッグ版と全く同じ高さ・スクロール方法で全席種を読み込む
+    for _ in range(8):
+        page.mouse.wheel(0, 800)
+        time.sleep(0.5)
 
     body_lines = [line.strip() for line in page.inner_text("body").splitlines() if line.strip()]
+    print(f"   📄 読み込んだ画面行数: {len(body_lines)} 行")
     detected = []
 
     for idx, line in enumerate(body_lines):
@@ -94,14 +90,11 @@ def check_target_seats_from_lines(page) -> list:
                 next_1 = body_lines[idx + 1] if idx + 1 < len(body_lines) else ""
                 next_2 = body_lines[idx + 2] if idx + 2 < len(body_lines) else ""
 
-                # ログに各対象席の現在の状態をそのまま出力（動作確認用）
                 print(f"      ・確認: {seat} → [{next_1} / {next_2}]")
 
-                # すぐ次の行が「売切れ」なら除外
                 if any(ng in next_1 for ng in SOLD_OUT_WORDS):
                     continue
 
-                # すぐ次の行または2行目に「円/枚」「円/グループ」「残りわずか」「空席あり」があれば購入可能！
                 check_pair = f"{next_1} {next_2}"
                 if any(ok in check_pair for ok in ["円/枚", "円/グループ", "残りわずか", "空席あり", "リセール"]):
                     info = f"{seat}（{next_1} {next_2}）"
@@ -116,10 +109,9 @@ def main():
             headless=True,
             args=["--no-sandbox", "--disable-dev-shm-usage"]
         )
-        # 縦幅を5000pxにして、リストの下の方にある席種も最初からすべて読み込ませる
         context = browser.new_context(
             locale="ja-JP",
-            viewport={"width": 1280, "height": 5000},
+            viewport={"width": 1280, "height": 800},
             user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
         )
         page = context.new_page()
@@ -171,7 +163,7 @@ def main():
                 if not step_success:
                     continue
 
-                time.sleep(4)
+                time.sleep(3)
                 hit_seats = check_target_seats_from_lines(page)
 
                 if hit_seats:
