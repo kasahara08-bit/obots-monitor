@@ -63,7 +63,7 @@ def extract_event_id(url: str, fallback_index: int) -> str:
     return f"match_{fallback_index + 1}"
 
 
-def send_notifications(message: str):
+def send_line(message: str):
     if LINE_CHANNEL_ACCESS_TOKEN and LINE_USER_ID:
         try:
             url = "https://api.line.me/v2/bot/message/push"
@@ -81,6 +81,8 @@ def send_notifications(message: str):
         except Exception as e:
             print(f"⚠️ LINE通知エラー: {e}")
 
+
+def send_discord(message: str):
     if DISCORD_WEBHOOK_URL:
         try:
             res = requests.post(
@@ -309,22 +311,25 @@ def main():
                 current_labels = set(current_hits.keys())
                 new_state[event_id] = sorted(list(current_labels))
 
-                newly_opened = sorted(list(current_labels - prev_labels))
-                already_opened = sorted(list(current_labels & prev_labels))
-
-                if newly_opened:
+                if current_labels:
                     current_url = page.url
                     detected_time = datetime.now(jst).strftime("%Y/%m/%d %H:%M:%S")
+                    newly_opened = sorted(list(current_labels - prev_labels))
+                    already_opened = sorted(list(current_labels & prev_labels))
 
-                    print(f"🎉 新規の指定席を検知しました！: {newly_opened}")
+                    print(f"🎉 指定席を検知しました！: {sorted(list(current_labels))}")
                     print(f"   (前回: {sorted(list(prev_labels))} / 新規: {newly_opened})")
 
-                    title = "🏀【茨城ロボッツ】✨新規空席あり✨ チケット検知！"
-                    seat_lines = []
-                    for lbl in newly_opened:
-                        seat_lines.append(f"🆕【新規】{current_hits[lbl]}")
-                    for lbl in already_opened:
-                        seat_lines.append(f"・{current_hits[lbl]}")
+                    if newly_opened:
+                        title = "🏀【茨城ロボッツ】✨新規空席あり✨ チケット検知！"
+                        seat_lines = []
+                        for lbl in newly_opened:
+                            seat_lines.append(f"🆕【新規】{current_hits[lbl]}")
+                        for lbl in already_opened:
+                            seat_lines.append(f"・{current_hits[lbl]}")
+                    else:
+                        title = "🏀【茨城ロボッツ】指定席の空き・リセールを検知しました！"
+                        seat_lines = [f"・{current_hits[lbl]}" for lbl in already_opened]
 
                     msg_lines = [
                         title,
@@ -339,9 +344,16 @@ def main():
                         "【購入画面】",
                         current_url,
                     ]
-                    send_notifications("\n".join(msg_lines))
-                elif current_labels:
-                    print(f"   ℹ️ 空席継続中（新規なしのため通知スキップ）: {sorted(list(current_labels))}")
+                    message = "\n".join(msg_lines)
+
+                    # Discordは空席がある限り毎回通知
+                    send_discord(message)
+
+                    # LINEは「新規」が出たときだけ通知
+                    if newly_opened:
+                        send_line(message)
+                    else:
+                        print("   ℹ️ LINEは新規なしのため通知スキップ（Discordのみ送信）")
                 else:
                     print("   ✅ 席種一覧まで到達・指定席はすべて「売切れ」（変化なし）")
 
