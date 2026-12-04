@@ -1,9 +1,6 @@
 name: Ibaraki Robots Ticket Monitor
 
 on:
-  schedule:
-    # 約5分おきに自動実行（UTC基準）
-    - cron: '*/5 * * * *'
   workflow_dispatch:
 
 jobs:
