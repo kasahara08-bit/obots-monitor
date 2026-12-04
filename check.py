@@ -10,13 +10,14 @@ LINE_USER_ID = os.environ["LINE_USER_ID"]
 
 BASE_URL = "https://ticket.bleague.jp/clubs/ir/events"
 
-TARGET_SEATS = [
-    "コートエンド席3 1列",
-    "コートエンド席4 1列",
-    "コートサイド席5 1列",
-    "コートエンド席6 1列",
-    "コートエンド席7 1列",
-]
+# 監視対象席種とLINE通知時の表示ラベルの対応表
+SEAT_LABELS = {
+    "コートエンド席3 1列": "コートエンド席3 1列 ホーム側エンド※ベンチ側",
+    "コートエンド席4 1列": "コートエンド席4 1列 ホーム側エンド※サイド側",
+    "コートサイド席5 1列": "コートサイド席5 1列 コートサイド",
+    "コートエンド席6 1列": "コートエンド席6 1列 アウェイ側エンド※サイド側",
+    "コートエンド席7 1列": "コートエンド席7 1列 アウェイ側エンド※ベンチ側",
+}
 
 SOLD_OUT_WORDS = ["売切れ", "売り切れ", "空席なし", "予定枚数終了", "販売終了", "SOLD OUT", "完売", "受付終了"]
 
@@ -63,6 +64,7 @@ def extract_match_details(text: str, match_index: int) -> str:
     date_str = ""
     day_str = ""
     time_str = ""
+    home_team = ""
     away_team = ""
 
     for i, line in enumerate(lines):
@@ -79,6 +81,14 @@ def extract_match_details(text: str, match_index: int) -> str:
             if time_match:
                 time_str = time_match.group(0)
 
+        if not home_team and line.upper() == "HOME":
+            for j in range(1, 3):
+                if i + j < len(lines):
+                    cand = lines[i + j]
+                    if cand not in ["確認する", "空席あり", "売切れ", "AWAY"] and "確認する" not in cand:
+                        home_team = cand
+                        break
+
         if not away_team and line.upper() == "AWAY":
             for j in range(1, 3):
                 if i + j < len(lines):
@@ -94,8 +104,11 @@ def extract_match_details(text: str, match_index: int) -> str:
     parts = []
     if full_date:
         parts.append(f"📅 {full_date}")
-    if away_team:
-        parts.append(f"🆚 vs {away_team}")
+
+    if home_team and away_team:
+        parts.append(f"🆚 {home_team} vs {away_team}")
+    elif away_team:
+        parts.append(f"🆚 茨城 vs {away_team}")
 
     if parts:
         return " ｜ ".join(parts) + f"（一覧{match_index + 1}番目）"
@@ -136,7 +149,7 @@ def check_target_seats_from_lines(page) -> list:
         clean_line = normalize_text(line)
         clean_no_space = clean_line.replace(" ", "")
 
-        for seat in TARGET_SEATS:
+        for seat, display_label in SEAT_LABELS.items():
             if seat in clean_line or seat.replace(" ", "") in clean_no_space:
                 next_1 = body_lines[idx + 1] if idx + 1 < len(body_lines) else ""
                 next_2 = body_lines[idx + 2] if idx + 2 < len(body_lines) else ""
@@ -148,7 +161,7 @@ def check_target_seats_from_lines(page) -> list:
 
                 check_pair = normalize_text(f"{next_1} {next_2}")
                 if any(ok in check_pair for ok in ["円/枚", "円/グループ", "残りわずか", "空席あり", "リセール"]):
-                    info = f"{seat}（{next_1} {next_2}）"
+                    info = f"{display_label}（{next_1} {next_2}）"
                     if info not in detected:
                         detected.append(info)
 
@@ -219,20 +232,4 @@ def main():
                     msg = (
                         f"🏀【茨城ロボッツ】指定席の空き・リセールを検知しました！\n\n"
                         f"【試合情報】\n{match_info}\n\n"
-                        f"【対象席種】\n・{seat_list_str}\n\n"
-                        f"【購入画面】\n{current_url}"
-                    )
-                    send_line_notification(msg)
-                else:
-                    print("   ✅ 席種一覧まで到達・指定席はすべて「売切れ」（変化なし）")
-
-            except Exception as e:
-                print(f"⚠️ {i + 1}試合目のチェック中にエラー: {e}")
-
-            time.sleep(2)
-
-        browser.close()
-
-
-if __name__ == "__main__":
-    main()
+                        f"【対象席種】
