@@ -3,6 +3,9 @@ name: Ibaraki Robots Ticket Monitor
 on:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   check-tickets:
     runs-on: ubuntu-latest
@@ -25,3 +28,10 @@ jobs:
           LINE_TOKEN: ${{ secrets.LINE_TOKEN }}
           LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
         run: python check.py
+
+      - name: 状態ファイル（JSON）をリポジトリに保存
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add *.json
+          git diff --staged --quiet || (git commit -m "Update state" && git push)
