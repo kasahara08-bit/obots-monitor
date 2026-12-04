@@ -7,9 +7,8 @@ import unicodedata
 import requests
 from playwright.sync_api import sync_playwright
 
-LINE_CHANNEL_ACCESS_TOKEN = os.environ.get("LINE_TOKEN", "")
-LINE_USER_ID = os.environ.get("LINE_USER_ID", "")
-DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK", "")
+LINE_CHANNEL_ACCESS_TOKEN = os.environ["LINE_TOKEN"]
+LINE_USER_ID = os.environ["LINE_USER_ID"]
 
 BASE_URL = "https://ticket.bleague.jp/clubs/ir/events"
 STATE_FILE = "state.json"
@@ -25,6 +24,9 @@ SEAT_LABELS = {
 # 通知対象にする番号（4・5番も通知に戻したい場合はここに追加）
 ACTIVE_PREFIXES = ("1️⃣", "2️⃣", "3️⃣")
 
+# 生存確認（ヘルスチェック）を送る日本時間の「時」（10 = 毎朝10時以降の初回巡回時に1日1回送信）
+HEARTBEAT_HOUR = 10
+
 SOLD_OUT_WORDS = [
     "売切れ", "売り切れ", "空席なし", "予定枚数終了",
     "販売終了", "SOLD OUT", "完売", "受付終了"
@@ -35,65 +37,34 @@ def load_state() -> dict:
     if os.path.exists(STATE_FILE):
         try:
             with open(STATE_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                print(f"📂 前回の履歴を読み込みました: {data}")
-                return data
-        except Exception as e:
-            print(f"⚠️ 履歴読み込みエラー: {e}")
+                return json.load(f)
+        except Exception:
             return {}
-    print("📂 初回実行のため履歴ファイルがまだありません")
     return {}
 
 
 def save_state(state: dict):
     with open(STATE_FILE, "w", encoding="utf-8") as f:
         json.dump(state, f, ensure_ascii=False, indent=2)
-    print(f"💾 最新の履歴を保存しました: {state}")
 
 
 def normalize_text(text: str) -> str:
     return unicodedata.normalize("NFKC", text).strip()
 
 
-def extract_event_id(url: str, fallback_index: int) -> str:
-    """URLから試合固有のID（例: QXSqKYxVn6xVqjfBKt3p）を取り出す"""
-    match = re.search(r"/events/([^/?#]+)", url)
-    if match:
-        return match.group(1)
-    return f"match_{fallback_index + 1}"
-
-
-def send_line(message: str):
-    if LINE_CHANNEL_ACCESS_TOKEN and LINE_USER_ID:
-        try:
-            url = "https://api.line.me/v2/bot/message/push"
-            headers = {
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {LINE_CHANNEL_ACCESS_TOKEN}"
-            }
-            data = {
-                "to": LINE_USER_ID,
-                "messages": [{"type": "text", "text": message}]
-            }
-            res = requests.post(url, headers=headers, json=data, timeout=10)
-            res.raise_for_status()
-            print("✅ LINEに通知を送りました！")
-        except Exception as e:
-            print(f"⚠️ LINE通知エラー: {e}")
-
-
-def send_discord(message: str):
-    if DISCORD_WEBHOOK_URL:
-        try:
-            res = requests.post(
-                DISCORD_WEBHOOK_URL,
-                json={"content": message},
-                timeout=10
-            )
-            res.raise_for_status()
-            print("✅ Discordに通知を送りました！")
-        except Exception as e:
-            print(f"⚠️ Discord通知エラー: {e}")
+def send_line_notification(message: str):
+    url = "https://api.line.me/v2/bot/message/push"
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {LINE_CHANNEL_ACCESS_TOKEN}"
+    }
+    data = {
+        "to": LINE_USER_ID,
+        "messages": [{"type": "text", "text": message}]
+    }
+    res = requests.post(url, headers=headers, json=data, timeout=10)
+    res.raise_for_status()
+    print("✅ LINEに通知を送りました！")
 
 
 def close_cookie_popup(page):
@@ -115,6 +86,7 @@ def close_cookie_popup(page):
 
 
 def extract_match_details(text: str, match_index: int) -> str:
+    """試合専用ページ内のテキストから、その試合だけの日付・曜日・時間・対戦チームを抽出する"""
     lines = [normalize_text(line) for line in text.splitlines() if normalize_text(line)]
 
     date_str = ""
@@ -149,7 +121,7 @@ def extract_match_details(text: str, match_index: int) -> str:
             for j in range(1, 3):
                 if i + j < len(lines):
                     cand = lines[i + j]
-                    if cand not in ["確認する", "空席あり", "売切れ", "チケットをさがす"]:
+                    if cand not in ["確認する", "空席あり", "売切れ", "AWAY", "チケットをさがす"]:
                         away_team = cand
                         break
 
@@ -241,8 +213,9 @@ def check_target_seats_from_lines(page) -> dict:
 
 def main():
     prev_state = load_state()
-    new_state = dict(prev_state)
+    new_state = {}
     jst = timezone(timedelta(hours=9))
+    checked_matches_count = 0
 
     with sync_playwright() as p:
         browser = p.chromium.launch(
@@ -271,7 +244,9 @@ def main():
         print(f"見つかった試合数（確認するボタン）: {total_matches} 件")
 
         for i in range(total_matches):
-            event_id = f"match_{i + 1}"
+            match_key = f"match_{i + 1}"
+            prev_labels = set(prev_state.get(match_key, []))
+
             try:
                 print(f"\n--- {i + 1} / {total_matches} 試合目をチェック中 ---")
                 page.goto(BASE_URL, wait_until="domcontentloaded", timeout=30000)
@@ -282,12 +257,9 @@ def main():
                 btn.click()
                 time.sleep(4)
 
-                event_id = extract_event_id(page.url, i)
-                prev_labels = set(prev_state.get(event_id, []))
-
                 detail_body = page.inner_text("body")
                 match_info = extract_match_details(detail_body, i)
-                print(f"対象試合 ({event_id}): {match_info}")
+                print(f"対象試合: {match_info}")
 
                 steps = [
                     "チケットをさがす",
@@ -304,32 +276,30 @@ def main():
                         break
 
                 if not step_success:
+                    new_state[match_key] = list(prev_labels)
                     continue
 
                 time.sleep(3)
+                checked_matches_count += 1
                 current_hits = check_target_seats_from_lines(page)
                 current_labels = set(current_hits.keys())
-                new_state[event_id] = sorted(list(current_labels))
+                new_state[match_key] = sorted(list(current_labels))
 
-                if current_labels:
+                newly_opened = sorted(list(current_labels - prev_labels))
+                already_opened = sorted(list(current_labels & prev_labels))
+
+                if newly_opened:
                     current_url = page.url
                     detected_time = datetime.now(jst).strftime("%Y/%m/%d %H:%M:%S")
-                    newly_opened = sorted(list(current_labels - prev_labels))
-                    already_opened = sorted(list(current_labels & prev_labels))
 
-                    print(f"🎉 指定席を検知しました！: {sorted(list(current_labels))}")
-                    print(f"   (前回: {sorted(list(prev_labels))} / 新規: {newly_opened})")
+                    print(f"🎉 新規の指定席を検知しました！: {newly_opened}")
 
-                    if newly_opened:
-                        title = "🏀【茨城ロボッツ】✨新規空席あり✨ チケット検知！"
-                        seat_lines = []
-                        for lbl in newly_opened:
-                            seat_lines.append(f"🆕【新規】{current_hits[lbl]}")
-                        for lbl in already_opened:
-                            seat_lines.append(f"・{current_hits[lbl]}")
-                    else:
-                        title = "🏀【茨城ロボッツ】指定席の空き・リセールを検知しました！"
-                        seat_lines = [f"・{current_hits[lbl]}" for lbl in already_opened]
+                    title = "🏀【茨城ロボッツ】✨新規空席あり✨ チケット検知！"
+                    seat_lines = []
+                    for lbl in newly_opened:
+                        seat_lines.append(f"🆕【新規】{current_hits[lbl]}")
+                    for lbl in already_opened:
+                        seat_lines.append(f"・{current_hits[lbl]}")
 
                     msg_lines = [
                         title,
@@ -344,25 +314,37 @@ def main():
                         "【購入画面】",
                         current_url,
                     ]
-                    message = "\n".join(msg_lines)
-
-                    # Discordは空席がある限り毎回通知
-                    send_discord(message)
-
-                    # LINEは「新規」が出たときだけ通知
-                    if newly_opened:
-                        send_line(message)
-                    else:
-                        print("   ℹ️ LINEは新規なしのため通知スキップ（Discordのみ送信）")
+                    send_line_notification("\n".join(msg_lines))
+                elif current_labels:
+                    print(f"   ℹ️ 空席継続中（新規なしのため通知スキップ）: {sorted(list(current_labels))}")
                 else:
                     print("   ✅ 席種一覧まで到達・指定席はすべて「売切れ」（変化なし）")
 
             except Exception as e:
-                print(f"⚠️ {i + 1}試合目のチェック中にエラー ({event_id}): {e}")
+                print(f"⚠️ {i + 1}試合目のチェック中にエラー: {e}")
+                new_state[match_key] = list(prev_labels)
 
             time.sleep(2)
 
         browser.close()
+
+    # --- 1日1回の生存確認（ヘルスチェック） ---
+    now_jst = datetime.now(jst)
+    today_str = now_jst.strftime("%Y-%m-%d")
+    last_heartbeat = prev_state.get("_last_heartbeat_date", "")
+
+    if now_jst.hour >= HEARTBEAT_HOUR and last_heartbeat != today_str:
+        heartbeat_msg = (
+            f"💚【茨城ロボッツ監視・生存確認】正常に稼働中です\n"
+            f"⏰ 確認時刻: {now_jst.strftime('%Y/%m/%d %H:%M:%S')}\n"
+            f"📋 チェック完了試合数: {checked_matches_count} / {total_matches} 件\n"
+            f"🎯 監視対象: 1️⃣〜3️⃣（5分おきに監視中）"
+        )
+        send_line_notification(heartbeat_msg)
+        new_state["_last_heartbeat_date"] = today_str
+        print(f"💚 本日（{today_str}）の生存確認通知を送信しました")
+    elif last_heartbeat:
+        new_state["_last_heartbeat_date"] = last_heartbeat
 
     save_state(new_state)
 
