@@ -3,35 +3,7 @@ import time
 import requests
 from playwright.sync_api import sync_playwright
 
-LINE_CHANNEL_ACCESS_TOKEN = os.environ["LINE_TOKEN"]
-LINE_USER_ID = os.environ["LINE_USER_ID"]
-
 BASE_URL = "https://ticket.bleague.jp/clubs/ir/events"
-
-# ★テスト対象：コートサイド席5 2列
-TEST_TARGET_SEATS = [
-    "コートサイド席5 2列",
-]
-
-SOLD_OUT_KEYWORDS = ["空席なし", "予定枚数終了", "販売終了", "SOLD OUT", "完売", "受付終了"]
-AVAILABLE_KEYWORDS = ["空席あり", "リセール", "残りわずか", "〇", "○", "△"]
-
-def normalize_text(text: str) -> str:
-    return text.replace(" ", " ").strip()
-
-def send_line_notification(message: str):
-    url = "https://api.line.me/v2/bot/message/push"
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {LINE_CHANNEL_ACCESS_TOKEN}"
-    }
-    data = {
-        "to": LINE_USER_ID,
-        "messages": [{"type": "text", "text": message}]
-    }
-    res = requests.post(url, headers=headers, json=data, timeout=10)
-    res.raise_for_status()
-    print("✅ 【テスト】LINEに通知を送りました！")
 
 def close_cookie_popup(page):
     try:
@@ -43,7 +15,6 @@ def close_cookie_popup(page):
                     btn = dialog.locator(f"button:has-text('{btn_word}')").first
                     if btn.count() > 0 and btn.is_visible():
                         btn.click()
-                        print(f"🍪 Cookieポップアップを閉じました（{btn_word}）")
                         time.sleep(2)
                         return
     except Exception:
@@ -82,7 +53,6 @@ def main():
         )
         page = context.new_page()
 
-        print(f"【テスト実行】一覧ページを開きます: {BASE_URL}")
         page.goto(BASE_URL, wait_until="domcontentloaded", timeout=30000)
         time.sleep(4)
         close_cookie_popup(page)
@@ -92,78 +62,48 @@ def main():
         print(f"見つかった試合数: {total_matches} 件")
 
         for i in range(total_matches):
-            try:
-                print(f"\n--- {i + 1} / {total_matches} 試合目をテストチェック中 ---")
-                page.goto(BASE_URL, wait_until="domcontentloaded", timeout=30000)
-                time.sleep(3)
-                close_cookie_popup(page)
+            print(f"\n================ {i + 1} / {total_matches} 試合目 ================")
+            page.goto(BASE_URL, wait_until="domcontentloaded", timeout=30000)
+            time.sleep(3)
+            close_cookie_popup(page)
 
-                btn = page.locator("button:has-text('確認する'), a:has-text('確認する')").nth(i)
-                btn.click()
-                time.sleep(4)
+            page.locator("button:has-text('確認する'), a:has-text('確認する')").nth(i).click()
+            time.sleep(4)
 
-                steps = [
-                    "チケットをさがす",
-                    "チケット購入に進む",
-                    "席種からさがす",
-                    "条件を確定して席種一覧に進む",
-                ]
+            steps = [
+                "チケットをさがす",
+                "チケット購入に進む",
+                "席種からさがす",
+                "条件を確定して席種一覧に進む",
+            ]
 
-                step_success = True
-                for step_text in steps:
-                    if not click_button_by_text(page, step_text):
-                        print(f"   ⏭️ 「{step_text}」が見つからないためスキップ")
-                        step_success = False
-                        break
+            ok = True
+            for s in steps:
+                if not click_button_by_text(page, s):
+                    print(f"   ⏭️ 「{s}」でスキップ")
+                    ok = False
+                    break
+            if not ok:
+                continue
 
-                if not step_success:
-                    continue
+            time.sleep(3)
 
-                time.sleep(3)
+            # 画面をゆっくり一番下までスクロールして全席種を読み込ませる
+            for _ in range(6):
+                page.mouse.wheel(0, 800)
+                time.sleep(0.5)
 
-                blocks = page.locator("li, tr, div[class*='ticket'], div[class*='seat'], div[class*='item'], div[class*='row'], label").all()
-                detected = []
-                target_debug_lines = []
+            # 画面全体のテキストから「コート」周辺の行をすべて抜き出して表示
+            body_lines = [line.strip() for line in page.inner_text("body").splitlines() if line.strip()]
+            print(f"📄 画面全体の行数: {len(body_lines)} 行")
 
-                for block in blocks:
-                    try:
-                        raw_text = block.inner_text(timeout=1000)
-                        if not raw_text or len(raw_text) > 300:
-                            continue
-                        clean_text = normalize_text(raw_text)
-
-                        for seat in TEST_TARGET_SEATS:
-                            if seat in clean_text or seat.replace(" ", "") in clean_text.replace(" ", ""):
-                                line_preview = clean_text.replace("\n", " / ")
-                                if line_preview not in target_debug_lines:
-                                    target_debug_lines.append(line_preview)
-
-                                is_sold_out = any(ng in clean_text for ng in SOLD_OUT_KEYWORDS)
-                                has_available = any(ok in clean_text for ok in AVAILABLE_KEYWORDS)
-                                if has_available and not is_sold_out and seat not in detected:
-                                    detected.append(seat)
-                    except Exception:
-                        continue
-
-                if target_debug_lines:
-                    print(f"   🔍 画面上で見つけた該当行の表示: {target_debug_lines[0]}")
-                else:
-                    print("   ⚠️ 「コートサイド席5 2列」の文字自体が画面内で見つかりませんでした")
-
-                if detected:
-                    print(f"   🎉 テスト検知成功！: {detected}")
-                    msg = (
-                        f"🧪【テスト通知】第{i + 1}試合で検知成功！\n\n"
-                        f"検知された席種：\n・" + "\n・".join(detected)
-                    )
-                    send_line_notification(msg)
-                else:
-                    print("   変化なし（空席なし）")
-
-            except Exception as e:
-                print(f"⚠️ {i + 1}試合目のテスト中にエラー: {e}")
-
-            time.sleep(2)
+            for idx, line in enumerate(body_lines):
+                if "コート" in line:
+                    # 前後2行も含めてそのまま出力する
+                    start = max(0, idx - 1)
+                    end = min(len(body_lines), idx + 4)
+                    snippet = " | ".join(body_lines[start:end])
+                    print(f"   🔎 発見: {snippet}")
 
         browser.close()
 
