@@ -279,10 +279,14 @@ def main():
                 current_labels = set(current_hits.keys())
                 new_state[match_key] = sorted(list(current_labels))
 
-                if current_labels:
+if current_labels:
                     current_url = page.url
                     newly_opened = sorted(list(current_labels - prev_labels))
                     already_opened = sorted(list(current_labels & prev_labels))
+
+                    # 日本時間（JST）の現在時刻を取得
+                    jst = timezone(timedelta(hours=9))
+                    detected_time = datetime.now(jst).strftime("%Y/%m/%d %H:%M:%S")
 
                     print(f"🎉 指定席を検知しました！: {sorted(list(current_labels))}")
 
@@ -299,6 +303,7 @@ def main():
 
                     msg_lines = [
                         title,
+                        f"⏰ 検知時刻: {detected_time}",
                         "",
                         "【試合情報】",
                         match_info,
