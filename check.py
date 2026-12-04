@@ -7,8 +7,9 @@ import unicodedata
 import requests
 from playwright.sync_api import sync_playwright
 
-LINE_CHANNEL_ACCESS_TOKEN = os.environ["LINE_TOKEN"]
-LINE_USER_ID = os.environ["LINE_USER_ID"]
+LINE_CHANNEL_ACCESS_TOKEN = os.environ.get("LINE_TOKEN", "")
+LINE_USER_ID = os.environ.get("LINE_USER_ID", "")
+DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK", "")
 
 BASE_URL = "https://ticket.bleague.jp/clubs/ir/events"
 STATE_FILE = "state.json"
@@ -52,19 +53,36 @@ def normalize_text(text: str) -> str:
     return unicodedata.normalize("NFKC", text).strip()
 
 
-def send_line_notification(message: str):
-    url = "https://api.line.me/v2/bot/message/push"
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {LINE_CHANNEL_ACCESS_TOKEN}"
-    }
-    data = {
-        "to": LINE_USER_ID,
-        "messages": [{"type": "text", "text": message}]
-    }
-    res = requests.post(url, headers=headers, json=data, timeout=10)
-    res.raise_for_status()
-    print("✅ LINEに通知を送りました！")
+def send_notifications(message: str):
+    """LINE と Discord の両方に通知を送信する"""
+    if LINE_CHANNEL_ACCESS_TOKEN and LINE_USER_ID:
+        try:
+            url = "https://api.line.me/v2/bot/message/push"
+            headers = {
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {LINE_CHANNEL_ACCESS_TOKEN}"
+            }
+            data = {
+                "to": LINE_USER_ID,
+                "messages": [{"type": "text", "text": message}]
+            }
+            res = requests.post(url, headers=headers, json=data, timeout=10)
+            res.raise_for_status()
+            print("✅ LINEに通知を送りました！")
+        except Exception as e:
+            print(f"⚠️ LINE通知エラー: {e}")
+
+    if DISCORD_WEBHOOK_URL:
+        try:
+            res = requests.post(
+                DISCORD_WEBHOOK_URL,
+                json={"content": message},
+                timeout=10
+            )
+            res.raise_for_status()
+            print("✅ Discordに通知を送りました！")
+        except Exception as e:
+            print(f"⚠️ Discord通知エラー: {e}")
 
 
 def close_cookie_popup(page):
@@ -314,7 +332,7 @@ def main():
                         "【購入画面】",
                         current_url,
                     ]
-                    send_line_notification("\n".join(msg_lines))
+                    send_notifications("\n".join(msg_lines))
                 elif current_labels:
                     print(f"   ℹ️ 空席継続中（新規なしのため通知スキップ）: {sorted(list(current_labels))}")
                 else:
@@ -340,7 +358,7 @@ def main():
             f"📋 チェック完了試合数: {checked_matches_count} / {total_matches} 件\n"
             f"🎯 監視対象: 1️⃣〜3️⃣（5分おきに監視中）"
         )
-        send_line_notification(heartbeat_msg)
+        send_notifications(heartbeat_msg)
         new_state["_last_heartbeat_date"] = today_str
         print(f"💚 本日（{today_str}）の生存確認通知を送信しました")
     elif last_heartbeat:
