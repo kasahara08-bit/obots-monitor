@@ -54,42 +54,48 @@ def close_cookie_popup(page):
         pass
 
 def extract_match_details(text: str, match_index: int) -> str:
-    """画面テキストから「日付・曜日」「開始時間」「対戦相手」「会場」を分かりやすく抽出する"""
+    """画像のレイアウト（12/12 | 土 / 15:05 / AWAY の下のチーム名）から正確に抽出する"""
     lines = [normalize_text(line) for line in text.splitlines() if normalize_text(line)]
-    
-    date_line = ""
-    opponent_line = ""
-    extra_lines = []
+
+    date_str = ""
+    day_str = ""
+    time_str = ""
+    away_team = ""
 
     for i, line in enumerate(lines):
-        # ノイズになるボタンや共通タイトルを除外
-        if any(skip in line for skip in ["確認する", "チケットをさがす", "りそなグループ", "B.LEAGUE PREMIER", "HOME GAME", "HOME", "AWAY"]):
-            continue
+        # 1. 日付（例: 12/12）とその周辺にある曜日（土/日など）と時間（15:05）を取得
+        if not date_str and re.search(r"^\d{1,2}/\d{1,2}", line):
+            date_match = re.search(r"(\d{1,2}/\d{1,2})", line)
+            date_str = date_match.group(1)
 
-        # 日付っぽい行（例: 12/12(土), 2026.12.12, 12月12日(土) など）
-        if not date_line and re.search(r"(\d{1,2}[/\.]\d{1,2}|\d{1,2}月\d{1,2}日|\([月火水木金土日]\))", line):
-            date_line = line
-            # すぐ次の行に時間（15:05など）があればくっつける
-            if i + 1 < len(lines) and re.search(r"\d{1,2}:\d{2}", lines[i + 1]):
-                date_line += f" {lines[i + 1]}"
-            continue
+            # 同じ行、または後ろ2行以内から曜日（月〜日）と時間（15:05）を探す
+            nearby = " ".join(lines[i : min(len(lines), i + 3)])
+            day_match = re.search(r"[月火水木金土日]", nearby)
+            if day_match:
+                day_str = f"({day_match.group(0)})"
+            time_match = re.search(r"\d{1,2}:\d{2}", nearby)
+            if time_match:
+                time_str = time_match.group(0)
 
-        # 対戦相手っぽい行（「vs」を含む、または茨城ロボッツ以外のチーム名・会場名）
-        if not opponent_line and ("vs" in line.lower() or "VS" in line):
-            opponent_line = line
-            continue
+        # 2. 「AWAY」という文字を見つけたら、そのすぐ次の行（または1つ飛ばし）のチーム名を取得
+        if not away_team and line.upper() == "AWAY":
+            for j in range(1, 3):
+                if i + j < len(lines):
+                    cand = lines[i + j]
+                    if cand not in ["確認する", "空席あり", "売切れ"] and "確認する" not in cand:
+                        away_team = cand
+                        break
 
-        # その他の短い有効情報（チーム名やアリーナ名など）を予備として確保
-        if 2 <= len(line) <= 25 and line not in extra_lines:
-            extra_lines.append(line)
+    # 日付部分を組み立て（例: 12/12(土) 15:05）
+    full_date = f"{date_str}{day_str}"
+    if time_str:
+        full_date = f"{full_date} {time_str}".strip()
 
     parts = []
-    if date_line:
-        parts.append(f"📅 {date_line}")
-    if opponent_line:
-        parts.append(f"🆚 {opponent_line}")
-    elif extra_lines:
-        parts.append(f"🏟️ {' / '.join(extra_lines[:2])}")
+    if full_date:
+        parts.append(f"📅 {full_date}")
+    if away_team:
+        parts.append(f"🆚 vs {away_team}")
 
     if parts:
         return " ｜ ".join(parts) + f"（一覧{match_index + 1}番目）"
@@ -177,68 +183,12 @@ def main():
 
                 btn = page.locator("button:has-text('確認する'), a:has-text('確認する')").nth(i)
                 
-                # 一覧カード全体（ボタンの4つ上の親要素まで広げて日付・対戦カードを取得）
                 match_info = f"一覧{i + 1}番目の試合"
                 try:
-                    card_text = btn.locator("xpath=ancestor::*[self::li or self::tr or self::div][4]").inner_text(timeout=1000)
+                    # 一覧カード全体から日付・曜日・AWAYチーム名を取得
+                    card_text = btn.locator("xpath=ancestor::*[self::li or self::tr or self::div][3]").inner_text(timeout=1000)
                     match_info = extract_match_details(card_text, i)
                 except Exception:
                     pass
 
-                btn.click()
-                time.sleep(4)
-
-                # クリック後の試合詳細ページからも日付・対戦相手が取れればさらに正確に上書きする
-                try:
-                    detail_text = page.inner_text("body")[:1200]
-                    better_info = extract_match_details(detail_text, i)
-                    if "📅" in better_info and ("🆚" in better_info or "🏟️" in better_info):
-                        match_info = better_info
-                except Exception:
-                    pass
-
                 print(f"対象試合: {match_info}")
-
-                steps = [
-                    "チケットをさがす",
-                    "チケット購入に進む",
-                    "席種からさがす",
-                    "条件を確定して席種一覧に進む",
-                ]
-
-                step_success = True
-                for step_text in steps:
-                    if not click_button_by_text(page, step_text):
-                        print(f"   ⏭️ 「{step_text}」に進めないためこの試合をスキップします")
-                        step_success = False
-                        break
-
-                if not step_success:
-                    continue
-
-                time.sleep(3)
-                hit_seats = check_target_seats_from_lines(page)
-
-                if hit_seats:
-                    seat_list_str = "\n・".join(hit_seats)
-                    current_url = page.url
-                    print(f"🎉 指定席を検知しました！: {hit_seats}")
-                    msg = (
-                        f"🏀【茨城ロボッツ】指定席の空き・リセールを検知しました！\n\n"
-                        f"【試合情報】\n{match_info}\n\n"
-                        f"【対象席種】\n・{seat_list_str}\n\n"
-                        f"【購入画面】\n{current_url}"
-                    )
-                    send_line_notification(msg)
-                else:
-                    print("   ✅ 席種一覧まで到達・指定席はすべて「売切れ」（変化なし）")
-
-            except Exception as e:
-                print(f"⚠️ {i + 1}試合目のチェック中にエラー: {e}")
-
-            time.sleep(2)
-
-        browser.close()
-
-if __name__ == "__main__":
-    main()
